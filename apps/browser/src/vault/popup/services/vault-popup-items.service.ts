@@ -5,6 +5,7 @@ import {
   debounceTime,
   distinctUntilChanged,
   filter,
+  from,
   map,
   merge,
   MonoTypeOperatorFunction,
@@ -210,23 +211,33 @@ export class VaultPopupItemsService {
     this.vaultPopupListFiltersService.filterFunction$,
     getUserId(this.accountService.activeAccount$),
     this.configService.getFeatureFlag$(FeatureFlag.VFO1Foundation),
+    this.vaultPopupAutofillService.currentAutofillTab$.pipe(
+      map((tab) => tab?.url),
+      distinctUntilChanged(),
+    ),
   ]).pipe(
-    map(
-      ([ciphers, searchText, filterFunction, userId, vfo1Enabled]): [
-        PopupCipherViewLike[],
-        string,
-        UserId,
-      ] => [vfo1Enabled ? ciphers : filterFunction(ciphers), searchText, userId],
-    ),
     // Revealed views replace their rows after the search, so search sees only what the row shows.
-    switchMap(([ciphers, searchText, userId]) =>
-      combineLatest([
-        this.searchService.searchCiphers(userId, null, searchText, ciphers) as Promise<
-          PopupCipherViewLike[]
-        >,
+    switchMap(([ciphers, searchText, filterFunction, userId, vfo1Enabled, url]) => {
+      const visibleCiphers = vfo1Enabled ? ciphers : filterFunction(ciphers);
+      // Search only login items that match the current site's saved URI settings.
+      // Popouts without a site and internal browser pages still search the whole vault.
+      const candidates =
+        searchText && url && /^https?:\/\//i.test(url)
+          ? this.cipherService.filterCiphersForUrl(visibleCiphers, url)
+          : of(visibleCiphers);
+
+      return combineLatest([
+        from(candidates).pipe(
+          switchMap(
+            (items) =>
+              this.searchService.searchCiphers(userId, null, searchText, items) as Promise<
+                PopupCipherViewLike[]
+              >,
+          ),
+        ),
         this.revealedCipherService.revealed$(userId),
-      ]),
-    ),
+      ]);
+    }),
     map(([ciphers, revealed]) => withRevealedViews(ciphers, revealed)),
     shareReplay({ refCount: true, bufferSize: 1 }),
   );

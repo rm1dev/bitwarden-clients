@@ -54,6 +54,7 @@ describe("VaultPopupItemsService", () => {
   let mockCollections: CollectionView[];
   let activeUserLastSync$: BehaviorSubject<Date | null>;
   let vfo1Enabled$: BehaviorSubject<boolean>;
+  let currentTab$: BehaviorSubject<chrome.tabs.Tab | null>;
   let viewCacheService: {
     signal: jest.Mock;
     mockSignal: WritableSignal<string | null>;
@@ -118,6 +119,7 @@ describe("VaultPopupItemsService", () => {
       failedToDecryptCiphersSubject.asObservable(),
     );
 
+    searchService.isSearchable.mockResolvedValue(false);
     searchService.searchCiphers.mockImplementation(
       async (userId, _organizationId, _query, ciphers) => ciphers!,
     );
@@ -129,9 +131,10 @@ describe("VaultPopupItemsService", () => {
     vaultSettingsServiceMock.showCardsCurrentTab$ = new BehaviorSubject(false);
     vaultSettingsServiceMock.showIdentitiesCurrentTab$ = new BehaviorSubject(false);
 
-    vaultAutofillServiceMock.currentAutofillTab$ = new BehaviorSubject({
+    currentTab$ = new BehaviorSubject<chrome.tabs.Tab | null>({
       url: "https://example.com",
     } as chrome.tabs.Tab);
+    vaultAutofillServiceMock.currentAutofillTab$ = currentTab$;
 
     vaultAutofillServiceMock.nonLoginCipherTypesOnPage$ = new BehaviorSubject({
       [CipherType.Card]: true,
@@ -329,20 +332,59 @@ describe("VaultPopupItemsService", () => {
   });
 
   describe("filteredCiphers$", () => {
-    it("should filter filteredCipher$ down to search term", (done) => {
-      const cipherList = Object.values(allCiphers);
-      const searchText = "Login";
+    beforeEach(() => {
+      searchService.isSearchable.mockImplementation(async (query) => (query?.length ?? 0) > 1);
+      searchService.searchCiphers.mockImplementation(async (_userId, _filter, query, ciphers) =>
+        ciphers!.filter((cipher) => !query || cipher.name.includes(query)),
+      );
+    });
 
-      const searchResult = cipherList.filter((cipher) => {
-        return cipher.name.includes(searchText);
-      });
-      searchService.searchCiphers.mockResolvedValue(searchResult);
+    it.each([false, true])(
+      "limits matching search results to the current site (VFO1 %s)",
+      async (vfo1) => {
+        vfo1Enabled$.next(vfo1);
+        if (vfo1) {
+          service.applyScopedFilter("Login");
+        } else {
+          service.applyFilter("Login");
+        }
 
-      service.filteredCiphers$.subscribe((ciphers) => {
-        // There are 10 ciphers but only 3 with "Login" in the name
-        expect(ciphers.length).toBe(3);
-        done();
-      });
+        const ciphers = await firstValueFrom(service.filteredCiphers$);
+
+        expect(ciphers).toEqual(autoFillCiphers.filter((cipher) => cipher.name.includes("Login")));
+        expect(ciphers.length).toBe(1);
+        expect(cipherServiceMock.filterCiphersForUrl).toHaveBeenCalledWith(
+          expect.any(Array),
+          "https://example.com",
+        );
+      },
+    );
+
+    it.each([null, "chrome://extensions/"])(
+      "keeps vault-wide search without a web page (%s)",
+      async (url) => {
+        currentTab$.next(url ? ({ url } as chrome.tabs.Tab) : null);
+        service.applyFilter("Login");
+
+        const ciphers = await firstValueFrom(service.filteredCiphers$);
+
+        expect(ciphers).toEqual(
+          Object.values(allCiphers).filter((cipher) => cipher.name.includes("Login")),
+        );
+        expect(cipherServiceMock.filterCiphersForUrl).not.toHaveBeenCalled();
+      },
+    );
+
+    it("keeps all items visible when no search is active", async () => {
+      expect(await firstValueFrom(service.filteredCiphers$)).toEqual(Object.values(allCiphers));
+      expect(cipherServiceMock.filterCiphersForUrl).not.toHaveBeenCalled();
+    });
+
+    it("does not fall back to vault-wide search when the site has no matching items", async () => {
+      cipherServiceMock.filterCiphersForUrl.mockResolvedValue([]);
+      service.applyFilter("Login");
+
+      expect(await firstValueFrom(service.filteredCiphers$)).toEqual([]);
     });
   });
 
