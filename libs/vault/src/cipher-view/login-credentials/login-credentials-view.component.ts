@@ -15,7 +15,7 @@ import {
   computed,
 } from "@angular/core";
 import { toObservable } from "@angular/core/rxjs-interop";
-import { Observable, switchMap } from "rxjs";
+import { Observable, of, startWith, switchMap, tap } from "rxjs";
 
 import { PremiumBadgeComponent } from "@bitwarden/angular/billing/components/premium-badge";
 import { JslibModule } from "@bitwarden/angular/jslib.module";
@@ -38,6 +38,7 @@ import {
 } from "@bitwarden/components";
 
 import { BitTotpCountdownComponent } from "../../components/totp-countdown/totp-countdown.component";
+import { LOCAL_PERSONAL_TOTP } from "../../services/local-personal-totp";
 import { ReadOnlyCipherCardComponent } from "../read-only-cipher-card/read-only-cipher-card.component";
 
 type RiskBadge = {
@@ -141,9 +142,21 @@ export class LoginCredentialsViewComponent implements OnChanges {
       }
     }),
   );
+  private readonly localPersonalTotp = inject(LOCAL_PERSONAL_TOTP);
+  protected readonly canGenerateLocalTotp$ = this.activeUserId$.pipe(
+    switchMap((userId) =>
+      userId ? this.localPersonalTotp(userId).pipe(startWith(false)) : of(false),
+    ),
+    tap((allowed) => {
+      if (!allowed) {
+        this.totpCodeCopyObj = undefined;
+      }
+    }),
+  );
+
   showPasswordCount: boolean = false;
   passwordRevealed: boolean = false;
-  totpCodeCopyObj: TotpCodeValues;
+  totpCodeCopyObj: TotpCodeValues | undefined;
 
   private datePipe = inject(DatePipe);
 
@@ -168,6 +181,7 @@ export class LoginCredentialsViewComponent implements OnChanges {
         // Reset password input type in case it's been toggled
         this.passwordInput.nativeElement.type = "password";
       }
+      this.totpCodeCopyObj = undefined;
       this.passwordRevealed = false;
       this.showPasswordCount = false;
     }

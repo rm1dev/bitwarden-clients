@@ -8,14 +8,18 @@ import { NgModule } from "@angular/core";
 import { FormsModule, ReactiveFormsModule } from "@angular/forms";
 import { BrowserModule } from "@angular/platform-browser";
 import { BrowserAnimationsModule } from "@angular/platform-browser/animations";
+import { map } from "rxjs";
 
 import { JslibModule } from "@bitwarden/angular/jslib.module";
 import { UserVerificationDialogComponent } from "@bitwarden/auth/angular";
+import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
+import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authentication-status";
 import {
   DefaultVaultHealthReportService,
   VaultHealthReportService,
 } from "@bitwarden/common/dirt/vault-health/services";
 import { LogService } from "@bitwarden/common/platform/abstractions/log.service";
+import { UserId } from "@bitwarden/common/types/guid";
 import { CipherRiskService } from "@bitwarden/common/vault/abstractions/cipher-risk.service";
 import {
   DialogModule,
@@ -28,6 +32,7 @@ import {
 } from "@bitwarden/components";
 import { KEEPER_SSO_TAB_MONITOR, LASTPASS_IMPORT_PAGE_FOCUS } from "@bitwarden/importer-ui";
 import { safeProvider } from "@bitwarden/ui-common";
+import { LOCAL_PERSONAL_TOTP } from "@bitwarden/vault";
 
 import { AccountComponent } from "../auth/popup/account-switching/account.component";
 import { CurrentAccountComponent } from "../auth/popup/account-switching/current-account.component";
@@ -97,6 +102,14 @@ import "../platform/popup/locales";
   providers: [
     CurrencyPipe,
     DatePipe,
+    {
+      provide: LOCAL_PERSONAL_TOTP,
+      useFactory: (authService: AuthService) => (userId: UserId) =>
+        authService
+          .authStatusFor$(userId)
+          .pipe(map((status) => status === AuthenticationStatus.Unlocked)),
+      deps: [AuthService],
+    },
     { provide: KEEPER_SSO_TAB_MONITOR, useClass: BrowserKeeperSsoTabMonitor },
     { provide: LASTPASS_IMPORT_PAGE_FOCUS, useClass: BrowserLastPassImportPageFocus },
     { provide: OVERLAY_DEFAULT_CONFIG, useValue: { usePopover: false } },

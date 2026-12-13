@@ -218,3 +218,5 @@ export * from "./directives/remount-on.directive";
 export { VAULT_RENDERED_MARK } from "./utils/vault-performance";
 export { VaultTourCalloutComponent } from "./components/vault-tour-callout/vault-tour-callout.component";
 export { Vfo1TourCalloutService } from "./services/vfo1-tour-callout.service";
+
+export { LOCAL_PERSONAL_TOTP } from "./services/local-personal-totp";

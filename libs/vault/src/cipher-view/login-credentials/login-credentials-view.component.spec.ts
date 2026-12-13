@@ -2,7 +2,7 @@ import { DebugElement } from "@angular/core";
 import { ComponentFixture, TestBed } from "@angular/core/testing";
 import { By } from "@angular/platform-browser";
 import { mock } from "jest-mock-extended";
-import { BehaviorSubject } from "rxjs";
+import { BehaviorSubject, of, Subject } from "rxjs";
 
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { BillingAccountProfileStateService } from "@bitwarden/common/billing/abstractions";
@@ -13,6 +13,7 @@ import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.servic
 import { PlatformUtilsService } from "@bitwarden/common/platform/abstractions/platform-utils.service";
 import { mockAccountInfoWith } from "@bitwarden/common/spec";
 import { UserId } from "@bitwarden/common/types/guid";
+import { TotpService } from "@bitwarden/common/vault/abstractions/totp.service";
 import { PremiumUpgradePromptService } from "@bitwarden/common/vault/abstractions/premium-upgrade-prompt.service";
 import { CipherType } from "@bitwarden/common/vault/enums";
 import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
@@ -25,6 +26,8 @@ import {
   CopyClickDirective,
   ToastService,
 } from "@bitwarden/components";
+
+import { LOCAL_PERSONAL_TOTP } from "../../services/local-personal-totp";
 
 import { LoginCredentialsViewComponent } from "./login-credentials-view.component";
 
@@ -59,12 +62,18 @@ describe("LoginCredentialsViewComponent", () => {
   cipher.login.fido2Credentials = [{ creationDate: date } as Fido2CredentialView];
 
   const collect = jest.fn();
+  const localPersonalTotp$ = new BehaviorSubject(false);
+  const totpCode$ = new Subject<{ code: string; period: number }>();
 
   beforeEach(async () => {
     collect.mockClear();
+    localPersonalTotp$.next(false);
+    hasPremiumFromAnySource$.next(true);
 
     await TestBed.configureTestingModule({
       providers: [
+        { provide: LOCAL_PERSONAL_TOTP, useValue: () => localPersonalTotp$ },
+        { provide: TotpService, useValue: { getCode$: () => totpCode$ } },
         {
           provide: BillingAccountProfileStateService,
           useValue: mock<BillingAccountProfileStateService>({
@@ -77,7 +86,10 @@ describe("LoginCredentialsViewComponent", () => {
         { provide: PlatformUtilsService, useValue: mock<PlatformUtilsService>() },
         { provide: ToastService, useValue: mock<ToastService>() },
         { provide: I18nService, useValue: { t: (...keys: string[]) => keys.join(" ") } },
-        { provide: ConfigService, useValue: mock<ConfigService>() },
+        {
+          provide: ConfigService,
+          useValue: mock<ConfigService>({ getFeatureFlag$: () => of(false) }),
+        },
       ],
     }).compileComponents();
 
@@ -85,6 +97,61 @@ describe("LoginCredentialsViewComponent", () => {
     component = fixture.componentInstance;
     component.cipher = cipher;
     fixture.detectChanges();
+  });
+
+  describe("local TOTP", () => {
+    beforeEach(() => {
+      hasPremiumFromAnySource$.next(false);
+      fixture.componentRef.setInput("activeUserId", mockAccount.id);
+      fixture.componentRef.setInput("cipher", {
+        ...cipher,
+        login: { ...cipher.login, totp: "JBSWY3DPEHPK3PXP" },
+      });
+    });
+
+    it("enables copying in the unlocked personal vault and disables it when locked", async () => {
+      localPersonalTotp$.next(true);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const copyButton: HTMLButtonElement = fixture.nativeElement.querySelector(
+        '[data-testid="copy-totp"]',
+      );
+      expect(copyButton.getAttribute("aria-disabled")).toBe("true");
+      totpCode$.next({ code: "123456", period: 30 });
+      fixture.detectChanges();
+      expect(copyButton.getAttribute("aria-disabled")).not.toBe("true");
+
+      localPersonalTotp$.next(false);
+      fixture.detectChanges();
+      expect(copyButton.getAttribute("aria-disabled")).toBe("true");
+      expect(fixture.nativeElement.querySelector('[data-testid="login-totp"]').value).toBe(
+        "*** ***",
+      );
+      localPersonalTotp$.next(true);
+      fixture.detectChanges();
+      expect(copyButton.getAttribute("aria-disabled")).toBe("true");
+      expect(fixture.nativeElement.querySelector('[data-testid="login-totp"]').value).toBe(
+        "*** ***",
+      );
+    });
+
+    it("does not enable copying through the local path on an organization item", async () => {
+      localPersonalTotp$.next(true);
+      fixture.componentRef.setInput("cipher", {
+        ...component.cipher,
+        organizationId: "test-organization",
+        login: { ...cipher.login, totp: "JBSWY3DPEHPK3PXP" },
+      });
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(
+        fixture.nativeElement
+          .querySelector('[data-testid="copy-totp"]')
+          .getAttribute("aria-disabled"),
+      ).toBe("true");
+    });
   });
 
   describe("username", () => {

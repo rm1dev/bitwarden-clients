@@ -1,5 +1,5 @@
-import { Injectable } from "@angular/core";
-import { firstValueFrom } from "rxjs";
+import { Inject, Injectable } from "@angular/core";
+import { firstValueFrom, of } from "rxjs";
 
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { BillingAccountProfileStateService } from "@bitwarden/common/billing/abstractions/account/billing-account-profile-state.service";
@@ -15,6 +15,7 @@ import {
 } from "@bitwarden/common/vault/utils/cipher-view-like-utils";
 import { ToastService } from "@bitwarden/components";
 
+import { LOCAL_PERSONAL_TOTP, LocalPersonalTotp } from "./local-personal-totp";
 import { PasswordRepromptService } from "./password-reprompt.service";
 
 /**
@@ -149,6 +150,8 @@ export class CopyCipherFieldService {
     private i18nService: I18nService,
     private billingAccountProfileStateService: BillingAccountProfileStateService,
     private accountService: AccountService,
+    @Inject(LOCAL_PERSONAL_TOTP)
+    private localPersonalTotp: LocalPersonalTotp = () => of(false),
   ) {}
 
   /**
@@ -226,6 +229,8 @@ export class CopyCipherFieldService {
     return (
       !!login?.totp &&
       (cipher.organizationUseTotp ||
+        (cipher.organizationId == null &&
+          (await firstValueFrom(this.localPersonalTotp(activeAccount.id)))) ||
         (await firstValueFrom(
           this.billingAccountProfileStateService.hasPremiumFromAnySource$(activeAccount.id),
         )))

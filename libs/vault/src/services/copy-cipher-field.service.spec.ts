@@ -24,6 +24,7 @@ describe("CopyCipherFieldService", () => {
   let i18nService: MockProxy<I18nService>;
   let billingAccountProfileStateService: MockProxy<BillingAccountProfileStateService>;
   let accountService: MockProxy<AccountService>;
+  const localPersonalTotp = jest.fn();
   const userId = "userId";
 
   beforeEach(() => {
@@ -36,6 +37,7 @@ describe("CopyCipherFieldService", () => {
     billingAccountProfileStateService = mock<BillingAccountProfileStateService>();
     accountService = mock<AccountService>();
 
+    localPersonalTotp.mockReset().mockReturnValue(of(false));
     accountService.activeAccount$ = of({ id: userId } as Account);
 
     service = new CopyCipherFieldService(
@@ -47,6 +49,7 @@ describe("CopyCipherFieldService", () => {
       i18nService,
       billingAccountProfileStateService,
       accountService,
+      localPersonalTotp,
     );
   });
 
@@ -149,6 +152,25 @@ describe("CopyCipherFieldService", () => {
         cipher.login.totp = "secret-totp";
         cipher.reprompt = CipherRepromptType.None;
         cipher.organizationUseTotp = false;
+        cipher.organizationId = undefined;
+      });
+
+      it("copies a locally generated code for an opted-in personal login", async () => {
+        localPersonalTotp.mockReturnValue(of(true));
+        totpService.getCode$.mockReturnValue(of({ code: "123456", period: 30 }));
+        expect(await service.copy(valueToCopy, actionType, cipher)).toBe(true);
+        expect(localPersonalTotp).toHaveBeenCalledWith(userId);
+        expect(platformUtilsService.copyToClipboard).toHaveBeenCalledWith("123456");
+        expect(billingAccountProfileStateService.hasPremiumFromAnySource$).not.toHaveBeenCalled();
+      });
+
+      it("does not extend local generation to organization items", async () => {
+        localPersonalTotp.mockReturnValue(of(true));
+        cipher.organizationId = "test-organization";
+        billingAccountProfileStateService.hasPremiumFromAnySource$.mockReturnValue(of(false));
+        expect(await service.copy(valueToCopy, actionType, cipher)).toBe(false);
+        expect(localPersonalTotp).not.toHaveBeenCalled();
+        expect(totpService.getCode$).not.toHaveBeenCalled();
       });
 
       it("should get TOTP code when allowed from premium", async () => {
